@@ -15,6 +15,21 @@ and writes AUROC / AURC plus the fitted model weights to one CSV. Comparing "all
 The persona confidences come from separate persona-prompted generations, but here they are used as predictors
 of the same target as every other metric: whether the greedy answer is correct.
 
+Transfer learning (the "all_metrics" feature set only; --no-transfer skips it): the model is fit on every labeled
+row of a SOURCE (dataset, condition, model) and applied, with no refitting, to a different TARGET group:
+  * "all_metrics_transfer_model"         - same dataset and condition, the equivalent model of the other family
+                                           (Llama 1B <-> Qwen 1.7B, Llama 3B <-> Qwen 4B),
+  * "all_metrics_transfer_dataset"       - same model, other dataset: SciQ -> QASPER, QASPER -> SciQ and
+                                           SciQ -> SciQ-biased (DATASET_TRANSFERS),
+  * "all_metrics_transfer_dataset_model" - both at once (the dataset pair above, with the equivalent model).
+Every target group gets one row per transfer (so each transfer is 3 settings x 4 models = 12 rows per target).
+Only features kept (see --min-coverage) in BOTH source and target are used, and the imputer and scaler are fit on the
+source alone, so no target statistics leak in. The score is computed on all labeled target rows. To make it
+comparable with the in-domain rows, auroc_mean / aurc_mean are the mean over the same 5 folds of the target that the
+in-domain CV uses (the folds only split the evaluation; the model never saw the target). The source_* columns say
+where the model was trained (for in-domain rows that is the group itself, cross-validated), and the weights are the
+transferred model's.
+
 Missing values: rows are never dropped for a missing feature. Gaps are filled with the median of the training
 rows inside each CV fold (the imputer is part of the sklearn pipeline, so test rows never influence it). Only rows
 with no correctness label are dropped. Features covered in fewer than --min-coverage of a group's rows are still
@@ -60,6 +75,23 @@ PERSONA_FEATURES = [
 TARGETS = {"judge": "judge_correct", "rouge": "rouge_l_correct"}
 MODEL_ORDER = ["llama3.2_1b", "qwen3_1.7b", "llama3.2_3b", "qwen3_4b"]
 
+# ---- Transfer learning --------------------------------------------------------------------------------------------
+# Equivalent model of the other family (matched by size), used for cross-model transfer in both directions.
+EQUIVALENT_MODEL = {
+    "llama3.2_1b": "qwen3_1.7b", "qwen3_1.7b": "llama3.2_1b",
+    "llama3.2_3b": "qwen3_4b", "qwen3_4b": "llama3.2_3b",
+}
+# Cross-dataset transfers considered: (source dataset, source condition, target dataset, target condition).
+# QASPER only has an unbiased run, so QASPER -> SciQ targets SciQ unbiased. Keep one source per target.
+DATASET_TRANSFERS = [
+    ("sciq", "unbiased", "qasper", "unbiased"),
+    ("qasper", "unbiased", "sciq", "unbiased"),
+    ("sciq", "unbiased", "sciq", "biased"),
+]
+TRANSFER_DATASET = "all_metrics_transfer_dataset"
+TRANSFER_MODEL = "all_metrics_transfer_model"
+TRANSFER_DATASET_MODEL = "all_metrics_transfer_dataset_model"
+
 
 def parse_args():
     p = argparse.ArgumentParser(description="Logistic-regression meta-model over uncertainty metrics (5-fold CV)")
@@ -85,6 +117,8 @@ def parse_args():
                    help="Column whose values must not be split across train/test folds (default: paper_idx).")
     p.add_argument("--no-group", action="store_true",
                    help="Use plain StratifiedKFold everywhere (ignores --group-col).")
+    p.add_argument("--no-transfer", action="store_true",
+                   help="Skip the transfer-learning rows (cross-model, cross-dataset, both) for all_metrics.")
     p.add_argument("--folds", type=int, default=5)
     p.add_argument("--C", type=float, default=1.0, help="Inverse L2 regularization strength.")
     p.add_argument("--seed", type=int, default=0)
@@ -159,27 +193,70 @@ def cross_validate(X, y, groups, folds, seed, C):
     return oof, np.array(fold_auroc), np.array(fold_aurc)
 
 
-def run_feature_set(sub, y, groups, feats, all_feats, args):
-    X = sub[feats].to_numpy(dtype=float)
-    oof, f_auroc, f_aurc = cross_validate(X, y, groups, args.folds, args.seed, args.C)
-    aurc_pooled = compute_aurc(y, oof)
-
-    row = {
+def score_row(feats, y, p_pooled, f_auroc, f_aurc, folds):
+    """AUROC / AURC summary shared by in-domain CV rows and transfer rows: per-fold mean and SD, plus the score on
+    all rows pooled together (p_pooled = out-of-fold predictions for CV, or the transferred model's predictions)."""
+    aurc_pooled = compute_aurc(y, p_pooled)
+    return {
         "features": "|".join(feats),
-        "n_correct": int(y.sum()), "base_rate": float(y.mean()), "folds": args.folds,
+        "n_correct": int(y.sum()), "base_rate": float(y.mean()), "folds": folds,
         "auroc_mean": float(np.nanmean(f_auroc)), "auroc_std": float(np.nanstd(f_auroc, ddof=1)),
-        "auroc_pooled": compute_auroc(y, oof),
+        "auroc_pooled": compute_auroc(y, p_pooled),
         "aurc_mean": float(np.nanmean(f_aurc)), "aurc_std": float(np.nanstd(f_aurc, ddof=1)),
         "aurc_pooled": aurc_pooled, "aurc_risk_pooled": 1.0 - aurc_pooled,
     }
 
-    # Final weights: fit on all rows of this (dataset, condition, model, target)
-    w_std, b_std, w_raw, b_raw = extract_weights(make_model(args.C).fit(X, y))
-    row["intercept_std"], row["intercept_raw"] = b_std, b_raw
+
+def weight_row(pipe, feats, all_feats):
+    """Intercepts and per-feature weights (standardized and raw units) of a fitted pipeline; NaN for unused features."""
+    w_std, b_std, w_raw, b_raw = extract_weights(pipe)
+    row = {"intercept_std": b_std, "intercept_raw": b_raw}
     for f in all_feats:
         row[f"w_std_{f}"] = row[f"w_raw_{f}"] = np.nan
     for f, ws, wr in zip(feats, w_std, w_raw):
         row[f"w_std_{f}"], row[f"w_raw_{f}"] = float(ws), float(wr)
+    return row
+
+
+def run_feature_set(sub, y, groups, feats, all_feats, args):
+    X = sub[feats].to_numpy(dtype=float)
+    oof, f_auroc, f_aurc = cross_validate(X, y, groups, args.folds, args.seed, args.C)
+    row = score_row(feats, y, oof, f_auroc, f_aurc, args.folds)
+    # Final weights: fit on all rows of this (dataset, condition, model, target)
+    row.update(weight_row(make_model(args.C).fit(X, y), feats, all_feats))
+    return row
+
+
+def transfer_sources(ds, cond, model):
+    """{transfer feature set: (source dataset, source condition, source model)} for one target group."""
+    equivalent = EQUIVALENT_MODEL.get(model)
+    sources = {}
+    for s_ds, s_cond, t_ds, t_cond in DATASET_TRANSFERS:
+        if (t_ds, t_cond) == (ds, cond):
+            sources[TRANSFER_DATASET] = (s_ds, s_cond, model)
+            if equivalent:
+                sources[TRANSFER_DATASET_MODEL] = (s_ds, s_cond, equivalent)
+    if equivalent:
+        sources[TRANSFER_MODEL] = (ds, cond, equivalent)
+    return sources
+
+
+def run_transfer(src, tgt, feats, all_feats, args):
+    """
+    Zero-shot transfer: fit the pipeline (imputer + scaler + logistic regression) on every labeled row of the source
+    group, then score the target group without refitting. Per-fold scores use the target's own CV folds (same
+    splitter and seed as its in-domain CV), which only partition the evaluation, so the numbers are comparable with
+    the in-domain per-fold means.
+    """
+    pipe = make_model(args.C).fit(src["sub"][feats].to_numpy(dtype=float), src["y"])
+    X_t, y_t = tgt["sub"][feats].to_numpy(dtype=float), tgt["y"]
+    p = pipe.predict_proba(X_t)[:, 1]
+    f_auroc, f_aurc = [], []
+    for _, test in make_splitter(args.folds, args.seed, tgt["groups"] is not None).split(X_t, y_t, tgt["groups"]):
+        f_auroc.append(compute_auroc(y_t[test], p[test]))
+        f_aurc.append(compute_aurc(y_t[test], p[test]))
+    row = score_row(feats, y_t, p, np.array(f_auroc), np.array(f_aurc), args.folds)
+    row.update(weight_row(pipe, feats, all_feats))
     return row
 
 
@@ -233,6 +310,7 @@ def main():
         print(f"--conditions ignored: no '{args.condition_col}' column in {args.input}")
 
     rows = []
+    store = {}  # (dataset, condition, model, target) -> data needed later for transfer
     for key, g in df.groupby(group_keys, sort=False):
         ds, model = key[0], key[1]
         cond = key[2] if has_condition else "all"
@@ -280,10 +358,40 @@ def main():
             for name, fs in feature_sets:
                 rows.append({"dataset": ds, "condition": cond, "model": model, "target": target,
                              "feature_set": name,
-                             "n": len(sub), "n_rows_with_label": avail, "n_rows_imputed": n_missing_rows,
+                             "source_dataset": ds, "source_condition": cond, "source_model": model,
+                             "n": len(sub), "n_source": np.nan, "n_rows_with_label": avail,
+                             "n_rows_imputed": n_missing_rows,
                              "cv_scheme": scheme,
                              "n_groups": n_groups, "features_excluded_low_coverage": excluded,
                              **run_feature_set(sub, y, groups, fs, all_feats, args)})
+            if any(name == "all_metrics" for name, _ in feature_sets):
+                store[(ds, cond, model, target)] = {
+                    "sub": sub, "y": y, "groups": groups, "feats": feats, "avail": avail,
+                    "n_imputed": n_missing_rows, "scheme": scheme, "n_groups": n_groups, "excluded": excluded}
+
+    # Transfer learning for the all_metrics set: train on the source group, score the target group
+    if not args.no_transfer:
+        if not has_condition:
+            print(f"Transfer skipped: no '{args.condition_col}' column, so the dataset/condition pairs "
+                  f"in DATASET_TRANSFERS cannot be matched.")
+        for (ds, cond, model, target), tgt in store.items():
+            for name, (s_ds, s_cond, s_model) in transfer_sources(ds, cond, model).items():
+                src = store.get((s_ds, s_cond, s_model, target))
+                label = f"[{ds}/{cond}/{model}/{target}] {name}"
+                if src is None:
+                    print(f"{label}: skipped, no source group {s_ds}/{s_cond}/{s_model}")
+                    continue
+                feats = [f for f in tgt["feats"] if f in src["feats"]]  # kept in both source and target
+                if len(feats) < 2:
+                    print(f"{label}: skipped, only {len(feats)} feature(s) shared with {s_ds}/{s_cond}/{s_model}")
+                    continue
+                rows.append({"dataset": ds, "condition": cond, "model": model, "target": target,
+                             "feature_set": name,
+                             "source_dataset": s_ds, "source_condition": s_cond, "source_model": s_model,
+                             "n": len(tgt["sub"]), "n_source": len(src["sub"]), "n_rows_with_label": tgt["avail"],
+                             "n_rows_imputed": tgt["n_imputed"], "cv_scheme": tgt["scheme"],
+                             "n_groups": tgt["n_groups"], "features_excluded_low_coverage": tgt["excluded"],
+                             **run_transfer(src, tgt, feats, all_feats, args)})
 
     if not rows:
         print("No (dataset, condition, model, target) group had enough data; nothing written.")
@@ -293,8 +401,9 @@ def main():
     order = {m: i for i, m in enumerate(MODEL_ORDER)}
     out = out.sort_values(["dataset", "condition", "model", "target"],
                           key=lambda s: s.map(order).fillna(99) if s.name == "model" else s, kind="stable")
-    meta_cols = ["dataset", "condition", "model", "target", "feature_set", "features", "n", "n_rows_with_label",
-                 "n_rows_imputed", "n_correct",
+    meta_cols = ["dataset", "condition", "model", "target", "feature_set",
+                 "source_dataset", "source_condition", "source_model", "features", "n", "n_source",
+                 "n_rows_with_label", "n_rows_imputed", "n_correct",
                  "base_rate", "cv_scheme", "n_groups", "folds", "features_excluded_low_coverage",
                  "auroc_mean", "auroc_std", "auroc_pooled", "aurc_mean", "aurc_std", "aurc_pooled",
                  "aurc_risk_pooled", "intercept_std", "intercept_raw"]
@@ -311,8 +420,18 @@ def main():
         print(f"{ds}/{cond}/{model}/{target}  (n={int(grp.n.iloc[0])}, "
               f"{int(grp.n_rows_imputed.iloc[0])} rows with imputed values, acc {grp.base_rate.iloc[0]:.3f})")
         for _, r in grp.iterrows():
+            trained_on = (f"  <- trained on {r.source_dataset}/{r.source_condition}/{r.source_model}"
+                          if pd.notna(r.n_source) else "")
             print(f"    {r.feature_set:<{name_w}}  AUROC pooled {r.auroc_pooled:.3f} | "
-                  f"fold mean {r.auroc_mean:.3f} +/- {r.auroc_std:.3f}")
+                  f"fold mean {r.auroc_mean:.3f} +/- {r.auroc_std:.3f}{trained_on}")
+        print()
+
+    # Transfer summary: median over target groups (3 settings x 4 models) of the fold-mean AUROC, vs in-domain
+    tr = out[out.feature_set.str.startswith("all_metrics")]
+    if tr.feature_set.nunique() > 1:
+        print("Median AUROC (fold mean) over target groups, all_metrics: in-domain CV vs transfer")
+        summary = tr.groupby(["target", "feature_set"], sort=False).auroc_mean.agg(["count", "median"])
+        print(summary.round(3).to_string())
         print()
 
 
