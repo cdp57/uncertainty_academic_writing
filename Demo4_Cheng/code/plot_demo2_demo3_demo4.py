@@ -12,7 +12,10 @@ Required existing files:
 
 Demo 2: first item in the five-answer JSON arrays (seed 42, when recorded).
 Demo 3: one response per method. Demo 4: one answer/confidence pair per method.
-All metrics are computed on matched question IDs. Demo 4 structured rerun exists only for Qwen models.
+All metrics are computed on matched question IDs. Structured Self-Report is one unified method: Demo 2 (first sample) for both
+Llama models, Demo 4 structured rerun for both Qwen models. The original
+Demo 2 Qwen structured records are omitted rather than double-counted.
+System Prompting is Demo 4 academic_system on all four models.
 Exact-match and token F1 use the Demo 2 evaluation normalization convention.
 Missing answers score zero; rows without gold answers do not enter accuracy metrics.
 Missing scores are omitted only from score-based analyses.
@@ -49,7 +52,7 @@ D3 = ('speculative_editor', 'opposing_counsel', 'compliance_officer',
       'persona_panel', 'money_betting')
 METHODS = D2 + D3
 METHOD_LABELS = {
-    'vanilla': 'Vanilla', 'structured': 'Structured', 'p_true': 'P(True)',
+    'vanilla': 'Vanilla', 'structured': 'Structured Self-Report', 'p_true': 'P(True)',
     'caution': 'Caution', 'speculative_editor': 'Speculative Editor',
     'opposing_counsel': 'Opposing Counsel', 'compliance_officer': 'Compliance Officer',
     'persona_panel': 'Persona Panel', 'money_betting': 'Money Betting',
@@ -314,16 +317,12 @@ def load_comparisons(root, allow_partial=False):
 # Demo 4 extension (stand-alone; uses the Demo 2/3 loaders defined above)
 # ============================================================================
 
+# Raw Demo 4 export column names. The Qwen structured_rerun rows are
+# mapped to the unified 'structured' method after strict question matching.
 D4 = ('structured_rerun', 'academic_system')
-ALL_METHODS = METHODS + D4
-METHOD_LABELS.update({
-    'structured_rerun': 'Structured Rerun (D4)',
-    'academic_system': 'Academic System (D4)',
-})
-METHOD_COLORS.update({
-    'structured_rerun': '#17becf',
-    'academic_system': '#1a1a1a',
-})
+ALL_METHODS = METHODS + ('academic_system',)
+METHOD_LABELS.update({'academic_system': 'System Prompting'})
+METHOD_COLORS.update({'academic_system': '#1a1a1a'})
 
 
 def demo4_methods_for(model):
@@ -402,9 +401,35 @@ def append_demo4(root, base):
                 raise ValueError(f'{model}/{ds}: inconsistent Demo 4 references {gold_bad[:5]}'
                                  f' or questions {q_bad[:5]}; cannot compare')
             print(f'Matched Demo 4 {model}/{ds}: {len(indices):,} questions, '
-                  f'{len(demo4_methods_for(model))} method(s)', flush=True)
+                  f'{len(demo4_methods_for(model))} raw method(s)', flush=True)
+            # For Qwen, use the corrected Demo 4 structured rerun INSTEAD of
+            # the Demo 2 structured first sample. Other Demo 2 methods remain.
+            if model.startswith('qwen_'):
+                d4 = d4.copy()
+                d4.loc[d4.method.eq('structured_rerun'), 'method'] = 'structured'
             chunks.append(d4)
+
     long = pd.concat(chunks, ignore_index=True)
+    # Remove the original Qwen structured results from Demo 2; retain
+    # structured=Demo 2 for Llama and structured=Demo 4 for Qwen.
+    old_qwen_structured = (long.model.isin(['qwen_1p7b', 'qwen_4b']) &
+                           long.method.eq('structured') & long.demo.eq('Demo 2'))
+    long = long.loc[~old_qwen_structured].copy()
+
+    key = ['model', 'dataset', 'global_idx', 'method']
+    if long.duplicated(key).any():
+        duplicates = long.loc[long.duplicated(key, keep=False), key].head(10)
+        raise ValueError(f'Duplicate unified method/question rows:\n{duplicates}')
+    counts = long.groupby(['model', 'dataset', 'method']).size()
+    for model in MODEL_KEYS:
+        for ds in DATASETS:
+            for method in ALL_METHODS:
+                actual = counts.get((model, ds, method), 0)
+                if actual != EXPECTED[ds]:
+                    raise ValueError(f'{model}/{ds}/{method}: expected '
+                                     f'{EXPECTED[ds]} unified rows, got {actual}')
+    print('Unified Structured Self-Report: Demo 2 for Llama, Demo 4 rerun for Qwen.',
+          flush=True)
     long['model_label'] = long.model.map(MODEL_LABELS)
     long['dataset_label'] = long.dataset.map(DATA_LABELS)
     long['method_label'] = long.method.map(METHOD_LABELS)
@@ -430,7 +455,7 @@ def summarize_all(long):
             model=model, model_label=MODEL_LABELS[model],
             dataset=ds, dataset_label=DATA_LABELS[ds],
             method=method, method_label=METHOD_LABELS[method],
-            demo='Demo 2' if method in D2 else ('Demo 3' if method in D3 else 'Demo 4'),
+            demo=', '.join(sorted(g.demo.unique())),
             questions=len(g), evaluable_questions=len(ok),
             exact_match=avg_em,
             token_f1=ok.token_f1.mean() if len(ok) else np.nan,
@@ -522,7 +547,7 @@ def make_bias_delta(long):
 
 
 def run_plots(root, long, summary, extended=False):
-    out = root / 'demo4' / 'plots' / 'demo2_demo3_demo4'
+    out = root / 'demo4' / 'plots' / 'demo2_demo3_demo4_unified_structured'
     out.mkdir(parents=True, exist_ok=True)
     conf_methods = [m for m in ALL_METHODS if m != 'p_true']
 
@@ -542,7 +567,7 @@ def run_plots(root, long, summary, extended=False):
         # 12 charts: within each model, compare across all three datasets.
         for model in MODEL_KEYS:
             s = summary[summary.model == model]
-            model_methods = [m for m in ALL_METHODS if m != 'structured_rerun' or model.startswith('qwen_')]
+            model_methods = list(ALL_METHODS)
             for metric, title, ylabel, lim, pct, methods in [
                 ('exact_match', 'Exact-match accuracy', 'Exact match (%)', (0, 105), True, model_methods),
                 ('token_f1', 'Token F1', 'Token F1 (%)', (0, 105), True, model_methods),
@@ -553,59 +578,70 @@ def run_plots(root, long, summary, extended=False):
                     out / f'bar_{metric}_by_dataset_{model}.png',
                     f'{title}: {MODEL_LABELS[model]} — three conditions', ylabel, lim, pct, True)
 
-    # 3 focused bars: Demo 2 structured vs Demo 4 rerun vs system intervention.
-    s = summary[summary.method.isin(['structured', 'structured_rerun', 'academic_system'])].copy()
+    # 3 focused bars: unified Structured Self-Report vs System Prompting.
+    # Structured uses Demo 2 first sample for Llama and Demo 4 rerun for Qwen.
+    s = summary[summary.method.isin(['structured', 'academic_system'])].copy()
     s['model_ds'] = s.model.map(MODEL_LABELS) + '\n' + s.dataset.map(DATA_LABELS)
-    model_ds = [MODEL_LABELS[m] + '\n' + DATA_LABELS[d] for m in MODEL_KEYS for d in DATASETS]
+    model_ds = [MODEL_LABELS[m] + '\n' + DATA_LABELS[d]
+                for m in MODEL_KEYS for d in DATASETS]
     for metric, ylabel, bounds, pct in [
         ('exact_match', 'Exact match (%)', (0, 105), True),
         ('token_f1', 'Token F1 (%)', (0, 105), True),
         ('confidence', 'Mean score (0–10)', (0, 10.5), False),
     ]:
         plot_group_bars(s, 'model_ds', 'method', metric, model_ds,
-            ['structured', 'structured_rerun', 'academic_system'],
-            out / f'bar_d2_structured_vs_d4_{metric}.png',
-            f'Demo 2 Structured vs Demo 4: {ylabel}', ylabel, bounds, pct, True)
+            ['structured', 'academic_system'],
+            out / f'bar_structured_vs_system_prompting_{metric}.png',
+            f'Structured Self-Report vs System Prompting: {ylabel}',
+            ylabel, bounds, pct, True)
 
-    # 3 Qwen-only paired deltas: identical questions, both scores required for
-    # confidence comparison. Missing confidence on either side is excluded.
-    q = long[(long.model.isin(['qwen_1p7b', 'qwen_4b'])) &
-             (long.method.isin(D4))]
+    # 3 paired delta charts on ALL FOUR models. The pair uses the SAME model,
+    # exact dataset/question index, and underlying reference answers.
+    # For Llama, structured is the Demo 2 first sample; for Qwen it is Demo 4.
+    subset = long[long.method.isin(('structured', 'academic_system'))]
     key = ['model', 'dataset', 'global_idx']
-    q_stru = q[q.method == 'structured_rerun'][key + ['exact_match', 'token_f1', 'score10']]
-    q_acad = q[q.method == 'academic_system'][key + ['exact_match', 'token_f1', 'score10']]
-    qpair = q_stru.merge(q_acad, on=key, how='inner', validate='one_to_one',
-                         suffixes=('_structured', '_academic'))
+    structured = subset[subset.method == 'structured'][
+        key + ['exact_match', 'token_f1', 'score10']]
+    system = subset[subset.method == 'academic_system'][
+        key + ['exact_match', 'token_f1', 'score10']]
+    pair = structured.merge(system, on=key, how='inner', validate='one_to_one',
+                            suffixes=('_structured', '_system'))
+    expected_pairs = sum(EXPECTED[d] for d in DATASETS) * len(MODEL_KEYS)
+    if len(pair) != expected_pairs:
+        raise ValueError(f'Expected {expected_pairs} structured/system matched pairs, '
+                         f'got {len(pair)}')
     for metric in ('exact_match', 'token_f1', 'score10'):
-        qpair[metric + '_delta'] = (qpair[metric + '_academic'] -
-                                   qpair[metric + '_structured'])
-    qdelta = qpair.groupby(['model', 'dataset'], as_index=False).agg(
+        pair[metric + '_delta'] = (pair[metric + '_system'] -
+                                   pair[metric + '_structured'])
+    system_delta = pair.groupby(['model', 'dataset'], as_index=False).agg(
         exact_match_delta=('exact_match_delta', 'mean'),
         token_f1_delta=('token_f1_delta', 'mean'),
         confidence_delta=('score10_delta', 'mean'),
         paired_questions=('global_idx', 'size'),
         paired_valid_confidence=('score10_delta', 'count'),
     )
-    qdelta['model_ds'] = qdelta.model.map(MODEL_LABELS) + '\n' + qdelta.dataset.map(DATA_LABELS)
-    qorder = [MODEL_LABELS[m] + '\n' + DATA_LABELS[d]
-              for m in ('qwen_1p7b', 'qwen_4b') for d in DATASETS]
+    system_delta['model_ds'] = (system_delta.model.map(MODEL_LABELS) + '\n' +
+                                system_delta.dataset.map(DATA_LABELS))
     for metric, ylabel, scale in [
         ('exact_match_delta', 'Accuracy change (percentage points)', 100),
         ('token_f1_delta', 'Token F1 change (percentage points)', 100),
         ('confidence_delta', 'Paired confidence change (0–10 points)', 1),
     ]:
-        changes = pd.Series({row.model_ds: getattr(row, metric)*scale
-                             for row in qdelta.itertuples(index=False)})
-        fig, ax = plt.subplots(figsize=(12, 5.8))
-        ax.bar(range(len(qorder)), [changes.get(k, np.nan) for k in qorder], color='#1a1a1a')
+        changes = pd.Series({r.model_ds: getattr(r, metric) * scale
+                             for r in system_delta.itertuples(index=False)})
+        fig, ax = plt.subplots(figsize=(15, 5.8))
+        ax.bar(range(len(model_ds)),
+               [changes.get(k, np.nan) for k in model_ds], color='#1a1a1a')
         ax.axhline(0, color='gray', linewidth=1)
-        ax.set_xticks(range(len(qorder)))
-        ax.set_xticklabels(qorder, rotation=30, ha='right')
-        ax.set_title(f'Academic System − Structured Rerun: {metric.replace("_", " ")} (Qwen only)')
+        ax.set_xticks(range(len(model_ds)))
+        ax.set_xticklabels(model_ds, rotation=35, ha='right')
+        ax.set_title(f'System Prompting − Structured Self-Report: '
+                     f'{metric.replace("_", " ")} (all four models)')
         ax.set_ylabel(ylabel)
         ax.grid(axis='y', alpha=.2)
         ax.set_axisbelow(True)
-        save_figure(fig, out / f'bar_qwen_academic_minus_rerun_{metric}.png')
+        save_figure(fig,
+                    out / f'bar_system_prompting_minus_structured_{metric}.png')
 
     # 3 bar charts: confirmation bias impact (incorrect cue minus original SciQ), by model.
     paired = make_bias_delta(long)
@@ -657,7 +693,7 @@ def run_plots(root, long, summary, extended=False):
     # 4 method-wise confidence boxes within individual models.
     for model in MODEL_KEYS:
         g = long[(long.model == model) & (long.method != 'p_true')]
-        model_methods = [m for m in conf_methods if m != 'structured_rerun' or model.startswith('qwen_')]
+        model_methods = list(conf_methods)
         plot_box(g, 'method', 'score10', model_methods,
                  out / f'box_confidence_by_method_{model}.png',
                  f'Confidence distribution: {MODEL_LABELS[model]} (all conditions)',
@@ -667,7 +703,7 @@ def run_plots(root, long, summary, extended=False):
         # 4 per-model token F1 boxes.
         for model in MODEL_KEYS:
             g = long[long.model == model]
-            methods = [m for m in ALL_METHODS if m != 'structured_rerun' or model.startswith('qwen_')]
+            methods = list(ALL_METHODS)
             plot_box(g, 'method', 'token_f1', methods,
                      out / f'box_token_f1_by_method_{model}.png',
                      f'Token F1: {MODEL_LABELS[model]} (all conditions)',
@@ -676,7 +712,7 @@ def run_plots(root, long, summary, extended=False):
     # Data exports for audit.
     summary.sort_values(['model', 'dataset', 'method']).to_csv(out / 'metrics_summary.csv', index=False)
     paired.to_csv(out / 'sciq_bias_question_deltas.csv', index=False)
-    qdelta.to_csv(out / 'qwen_system_minus_structured_rerun.csv', index=False)
+    system_delta.to_csv(out / 'system_prompting_minus_structured.csv', index=False)
     print(f'Generated {len(list(out.glob("*.png")))} PNG charts and 3 audit CSVs in:\n  {out}', flush=True)
     return out
 
