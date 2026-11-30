@@ -33,6 +33,19 @@ from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+
+# Readable, presentation-sized text across every bar chart and box plot.
+# These settings affect styling only; all study data and computations are unchanged.
+plt.rcParams.update({
+    'font.size': 13,
+    'axes.titlesize': 18,
+    'axes.labelsize': 16,
+    'xtick.labelsize': 12,
+    'ytick.labelsize': 13,
+    'legend.fontsize': 13,
+    'legend.title_fontsize': 14,
+})
+
 import numpy as np
 import pandas as pd
 
@@ -477,7 +490,7 @@ def save_figure(fig, path):
 
 def plot_group_bars(data, xkey, groupkey, valuekey, order_x, order_groups,
                     path, title, ylabel, y_bounds=None, percent=False, large=False):
-    fig, ax = plt.subplots(figsize=(19 if large else 14, 6.5))
+    fig, ax = plt.subplots(figsize=(21 if large else 16, 7.5))
     x = np.arange(len(order_x))
     n = len(order_groups)
     width = .84/n
@@ -505,7 +518,7 @@ def plot_group_bars(data, xkey, groupkey, valuekey, order_x, order_groups,
     ax.set_axisbelow(True)
     if y_bounds is not None:
         ax.set_ylim(*y_bounds)
-    ax.legend(loc='upper center', bbox_to_anchor=(.5, -.13), ncol=5, frameon=False, fontsize=9)
+    ax.legend(loc='upper center', bbox_to_anchor=(.5, -.14), ncol=5, frameon=False, fontsize=13)
     save_figure(fig, path)
 
 
@@ -520,7 +533,7 @@ def plot_box(data, cat_col, val_col, labels, path, title, ylabel, y_bounds=None)
                          f'\n(n={len(vec):,})')
     if not vals:
         return
-    fig, ax = plt.subplots(figsize=(max(9, 1.45*len(vals)), 6.5))
+    fig, ax = plt.subplots(figsize=(max(10, 1.85*len(vals)), 7.5))
     box = ax.boxplot(vals, tick_labels=names, patch_artist=True,
                      showmeans=True, showfliers=False)
     for i, patch in enumerate(box['boxes']):
@@ -528,6 +541,9 @@ def plot_box(data, cat_col, val_col, labels, path, title, ylabel, y_bounds=None)
         patch.set_alpha(.48)
     ax.set_title(title)
     ax.set_ylabel(ylabel)
+    ax.tick_params(axis='x', labelrotation=25)
+    for tick in ax.get_xticklabels():
+        tick.set_ha('right')
     ax.grid(axis='y', alpha=.23)
     if y_bounds is not None:
         ax.set_ylim(*y_bounds)
@@ -629,7 +645,7 @@ def run_plots(root, long, summary, extended=False):
     ]:
         changes = pd.Series({r.model_ds: getattr(r, metric) * scale
                              for r in system_delta.itertuples(index=False)})
-        fig, ax = plt.subplots(figsize=(15, 5.8))
+        fig, ax = plt.subplots(figsize=(17, 7.5))
         ax.bar(range(len(model_ds)),
                [changes.get(k, np.nan) for k in model_ds], color='#1a1a1a')
         ax.axhline(0, color='gray', linewidth=1)
