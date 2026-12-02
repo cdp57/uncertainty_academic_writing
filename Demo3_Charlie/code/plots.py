@@ -8,6 +8,8 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from sklearn.metrics import roc_auc_score
 
 # NumPy 2.0+ compatibility for trapezoid integration
@@ -843,9 +845,121 @@ def plot_summary_figure(summary, dataset, family, measures, metric, target, outp
     print(f"Saved {title_prefix} {metric.upper()} plot ({dataset}, {target} target) to: {output_file}")
 
 
+# (feature_set in the summary csv, tick label) for each meta-uncertainty variation, in plotting order. The last three
+# are transfer-learning versions of the all-measures model (trained on another dataset and/or model, then applied to
+# the target without refitting); variations missing from the summary csv are simply left out of the plot.
+META_VARIATIONS = [
+    ("all_entropy", "Entropy\nonly"),
+    ("all_confidence", "Confidence\nonly"),
+    ("all_persona", "Personas\nonly"),
+    ("all_no_persona", "Entropy +\nconfidence"),
+    ("all_metrics", "All\nmeasures"),
+    ("all_metrics_transfer_dataset", "Cross-\ndataset"),
+    ("all_metrics_transfer_model", "Cross-\nmodel"),
+    ("all_metrics_transfer_dataset_model", "Cross-dataset\n+ model"),
+]
+META_TRANSFER_SETS = {"all_metrics_transfer_dataset", "all_metrics_transfer_model", "all_metrics_transfer_dataset_model"}
+# One box per variation, built from 12 observations: 3 settings (dataset x condition) x 4 models. Each observation
+# is that setting's cross-validated mean (<metric>_mean in the summary csv). Dots are colored by setting and
+# shaped by model so each of the 12 can be traced. For the transfer boxes the setting and model are the TARGET's.
+META_SETTINGS = [  # (dataset, condition, legend label, color)
+    ("sciq", "unbiased", "SciQ — Unbiased", "#4c78a8"),
+    ("sciq", "biased", "SciQ — Biased", "#f58518"),
+    ("qasper", "unbiased", "QASPER — Unbiased", "#54a24b"),
+]
+META_MODEL_MARKERS = {"llama3.2_1b": "o", "qwen3_1.7b": "s", "llama3.2_3b": "^", "qwen3_4b": "D"}
+
+
+def plot_meta_boxplot(summary, metric, target, output_file):
+    """
+    Box plot of the meta-uncertainty variations (entropy only, confidence only, personas only, entropy +
+    confidence, all measures, and the three transfer versions of all measures). Each box has one observation per
+    (dataset, condition, model): 3 settings x 4 models = 12. The observation is the cross-validated mean `metric`
+    (auroc | aurc) of that variation's model; for a transfer box it is the transferred model's mean over the target's
+    folds. Line = median, box = IQR, whiskers = 1.5 IQR.
+    """
+    mean_col = f"{metric}_mean"
+    in_target = summary[summary["target"] == target]
+    variations = [(f, lbl) for f, lbl in META_VARIATIONS if f in set(in_target["feature_set"])]
+    if not variations:
+        print(f"  (skipping {output_file}: no {target} meta-variation rows in the summary csv)")
+        return
+    df = in_target[in_target["feature_set"].isin([f for f, _ in variations])]
+    setting_color = {(d, c): col for d, c, _, col in META_SETTINGS}
+    n_expected = len(META_SETTINGS) * len(META_MODEL_MARKERS)
+
+    fig, ax = plt.subplots(figsize=(max(10, 1.6 * len(variations) + 0.6), 6), dpi=300)
+    rng = np.random.default_rng(0)  # fixed jitter so the figure is reproducible
+    for v_idx, (feat, _) in enumerate(variations):
+        sub = df[(df["feature_set"] == feat)
+                 & df.apply(lambda r: (r["dataset"], r["condition"]) in setting_color
+                            and r["model"] in META_MODEL_MARKERS, axis=1)].dropna(subset=[mean_col])
+        if sub.empty:
+            continue
+        if len(sub) != n_expected:
+            print(f"  WARNING: {feat} ({target}, {metric}) has {len(sub)} observations, expected {n_expected}")
+        is_transfer = feat in META_TRANSFER_SETS
+        edge = "#5b6f86" if is_transfer else "dimgray"
+        bp = ax.boxplot([sub[mean_col].to_numpy(dtype=float)], positions=[v_idx], widths=0.55,
+                        patch_artist=True, showfliers=False, manage_ticks=False)
+        for patch in bp["boxes"]:
+            patch.set(facecolor="#cfdcec" if is_transfer else "lightgrey", alpha=0.5, edgecolor=edge,
+                      linewidth=1.4, hatch="///" if is_transfer else None)
+        for part in ("whiskers", "caps"):
+            for line in bp[part]:
+                line.set(color=edge, linewidth=1.4)
+        for line in bp["medians"]:
+            line.set(color="black", linewidth=2.2)
+        for _, r in sub.iterrows():
+            ax.scatter(v_idx + rng.uniform(-0.17, 0.17), r[mean_col], s=48,
+                       marker=META_MODEL_MARKERS[r["model"]], color=setting_color[(r["dataset"], r["condition"])],
+                       edgecolor="white", linewidth=0.7, zorder=4)
+
+    # Shade the "all measures" group (in-domain + its transfer variants) so the transfer boxes read as one family
+    group_idx = [i for i, (f, _) in enumerate(variations) if f == "all_metrics" or f in META_TRANSFER_SETS]
+    # if len(group_idx) > 1:
+    #     lo, hi = min(group_idx) - 0.5, max(group_idx) + 0.5
+    #     ax.axvspan(lo, hi, color="#e8eef6", alpha=0.6, zorder=0, linewidth=0)
+    #     ax.text((lo + hi) / 2, 1.015, "All measures: in-domain CV vs. transfer", transform=ax.get_xaxis_transform(),
+    #             ha="center", va="bottom", fontsize=10, color="#3b4d63")
+
+    ax.set_xticks(np.arange(len(variations)))
+    ax.set_xticklabels([lbl for _, lbl in variations], fontsize=10.5)
+    ax.set_xlim(-0.6, len(variations) - 0.4)
+    ax.set_ylabel(metric.upper(), fontsize=12, labelpad=8)
+    if metric == "auroc":
+        ax.axhline(0.5, color="grey", linestyle=":", linewidth=1, zorder=1)  # chance level
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.yaxis.grid(True, linestyle="-", alpha=0.25, color="lightgrey")
+    ax.set_axisbelow(True)
+    ax.tick_params(axis="both", which="major", labelsize=11)
+
+    model_label = {m: lbl for m, lbl, _ in MODEL_ORDER}
+    handles = [Line2D([], [], marker="o", linestyle="", color=col, markersize=8, label=lbl)
+               for _, _, lbl, col in META_SETTINGS]
+    handles += [Line2D([], [], marker=mk, linestyle="", color="dimgray", markersize=8, label=model_label[m])
+                for m, mk in META_MODEL_MARKERS.items()]
+    if any(f in META_TRANSFER_SETS for f, _ in variations):
+        handles.append(Patch(facecolor="#cfdcec", edgecolor="#5b6f86", hatch="///", alpha=0.7,
+                             label="Transfer (all measures)"))
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.09), ncol=4, frameon=False, fontsize=10.5)
+    fig.suptitle(f"Meta-uncertainty variations: {metric.upper()} ({target.upper()} target)", y=1.17, fontsize=13)
+    note = ("Each box = 12 observations (3 dataset/condition settings x 4 models), each the CV mean over folds. "
+            + ("Dotted line = chance (AUROC 0.5)." if metric == "auroc"
+               else "AURC here is accuracy-based: higher is better."))
+    if any(f in META_TRANSFER_SETS for f, _ in variations):
+        note += ("\nTransfer boxes: the model is trained on a source dataset and/or model and scored on the target; "
+                 "dot color and shape give the target setting and model.")
+    fig.text(0.5, -0.01, note, ha="center", va="top", fontsize=8.5, color="dimgray")
+    plt.tight_layout()
+    _save(output_file)
+    print(f"Saved meta-uncertainty box plot {metric.upper()} ({target} target) to: {output_file}")
+
+
 def make_summary_plots(summary_csv, output_dir):
     """Main (uncertainty measures + meta-entropy) and persona plots, per dataset and per model family,
-    with biased + unbiased panels."""
+    with biased + unbiased panels. Also a pooled box plot of the meta-uncertainty variations."""
     summary = pd.read_csv(summary_csv)
     for dataset in [d for d in ["sciq", "qasper"] if d in summary["dataset"].unique()]:
         for family in MODEL_FAMILIES:
@@ -859,6 +973,12 @@ def make_summary_plots(summary_csv, output_dir):
                         summary, dataset, family, SUMMARY_PERSONA, metric, target,
                         os.path.join(output_dir, f"personas_{dataset}_{family}_{metric}_{target}.png"),
                         title_prefix=f"{DATASET_TITLES[dataset]} — personas")
+
+    # Box plot of the meta-uncertainty variations, pooled over datasets/conditions and models (12 points per box)
+    for target in ["judge", "rouge"]:
+        for metric in ["auroc", "aurc"]:
+            plot_meta_boxplot(summary, metric, target,
+                              os.path.join(output_dir, f"meta_box_{metric}_{target}.png"))
 
 
 def main():

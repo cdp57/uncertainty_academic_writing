@@ -62,7 +62,7 @@ ENTROPY_FEATURES = [
     "predictive_entropy",
     "length_normalized_predictive_entropy",
 ]
-CONFIDENCE_FEATURES = ["vanilla_self_report", "structured_self_report", "p_true_probability"]
+CONFIDENCE_FEATURES = ["vanilla_self_report", "structured_rerun_confidence", "p_true_probability"]
 # money_betting_confidence is left out on purpose: that persona reports a bet (money_betting_bet_usd), not a
 # confidence, and the confidence column is empty in per_example.csv. Pass it explicitly to include it.
 PERSONA_FEATURES = [
@@ -70,7 +70,8 @@ PERSONA_FEATURES = [
     "opposing_counsel_confidence",
     "compliance_officer_confidence",
     "persona_panel_confidence",
-    "money_betting_bet_usd"
+    "money_betting_bet_usd",
+    "academic_system_confidence"
 ]
 TARGETS = {"judge": "judge_correct", "rouge": "rouge_l_correct"}
 MODEL_ORDER = ["llama3.2_1b", "qwen3_1.7b", "llama3.2_3b", "qwen3_4b"]

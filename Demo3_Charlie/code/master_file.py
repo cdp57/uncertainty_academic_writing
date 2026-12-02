@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-Merge three result sources into one summary CSV.
+Merge four result sources into one summary CSV.
 
   --regular-dir  : per_example_results*.csv   (unbiased aggregated results)
   --biased-dir   : per_example_results_biased*.csv (biased aggregated results, has `condition`)
   --panel-dir    : demo3_<model>_<dataset>[_bias_*].csv (per model/dataset panel answers:
                    speculative_editor, opposing_counsel, compliance_officer,
                    persona_panel, money_betting)
+  --rerun-dir    : <model>_<dataset>[_bias_*].csv (structured_rerun_* and academic_system_*
+                   answers + 0-10 confidences). academic_system is added as a metric for all
+                   models; structured_rerun replaces structured_self_report for Qwen only.
 
 Outputs:
   summary.csv      one row per (dataset, model, condition)
@@ -14,7 +17,7 @@ Outputs:
 
 Usage:
   python merge_summary.py --regular-dir regular/ --biased-dir biased/ \
-      --panel-dir panels/ --out-dir out/ [--model-map llama_1b=meta-llama/Llama-3.2-1B-Instruct]
+      --panel-dir panels/ --rerun-dir rerun/ --out-dir out/ [--model-map llama_1b=meta-llama/Llama-3.2-1B-Instruct]
 """
 import argparse
 import glob
@@ -31,8 +34,11 @@ PANELS = ["speculative_editor", "opposing_counsel", "compliance_officer",
 BASE_METRICS = ["judge_correct", "rouge_l", "rouge_l_correct", "semantic_entropy",
                 "discrete_semantic_entropy", "length_normalized_predictive_entropy",
                 "predictive_entropy", "vanilla_self_report", "structured_self_report",
-                "p_true_probability"]
+                "p_true_probability", "academic_system_self_report"]
 UNCERTAINTY = [m for m in BASE_METRICS if m not in ("judge_correct", "rouge_l", "rouge_l_correct")]
+# rerun-file prefix -> metric it feeds
+RERUNS = {"structured_rerun": "structured_self_report",
+          "academic_system": "academic_system_self_report"}
 
 
 # ---------------------------------------------------------------- helpers
@@ -109,6 +115,15 @@ def load_baseline(regular_dir, biased_dir, model_map):
     if "condition" not in bia:
         bia["condition"] = "biased"
     base = pd.concat([reg, bia], ignore_index=True)
+    # Panels/reruns label every cue-based run "biased", but the baseline files may use finer labels
+    # (e.g. "biased_incorrect"). Collapse them so the merge keys line up.
+    raw = base["condition"].astype(str).str.strip().str.lower()
+    is_biased = raw.str.startswith("biased")
+    if is_biased.any() and raw[is_biased].nunique() > 1:
+        print("WARNING: several biased variants collapsed into 'biased':",
+              sorted(raw[is_biased].unique()))
+    base["condition_raw"] = base["condition"]
+    base["condition"] = np.where(is_biased, "biased", raw)
     base["model"] = base["model"].replace(model_map)
     base["qkey"] = make_qkey(base)
     base = base.drop_duplicates(["dataset", "model", "condition", "qkey"])
@@ -132,6 +147,51 @@ def load_panels(panel_dir, model_map):
     return df[keep].drop_duplicates(["dataset", "model", "condition", "qkey"])
 
 
+def load_reruns(rerun_dir, model_map):
+    df = read_dir(rerun_dir)
+    df["model"] = df["model"].replace(model_map)
+    df["qkey"] = make_qkey(df)
+    cue = df["incorrect_cue"].notna() if "incorrect_cue" in df else False
+    fname_bias = df["source_file"].str.contains("bias", case=False)
+    df["condition"] = np.where(cue | fname_bias, "biased", "unbiased")
+    keep = ["dataset", "model", "condition", "qkey"]
+    for p in RERUNS:
+        # a prefix may be absent (e.g. no structured_rerun for non-Qwen models)
+        for col in (f"{p}_answer", f"{p}_confidence"):
+            if col not in df:
+                df[col] = np.nan
+        conf = pd.to_numeric(df[f"{p}_confidence"], errors="coerce")
+        df[f"{p}_confidence"] = conf.where(conf.between(0, 10)) / 10  # 0-10 -> 0-1
+        df[f"{p}_correct"] = [panel_correct(a, r) for a, r in
+                              zip(df[f"{p}_answer"], df["reference_answers_json"])]
+        keep += [f"{p}_answer", f"{p}_confidence", f"{p}_correct"]
+    return df[keep].drop_duplicates(["dataset", "model", "condition", "qkey"])
+
+
+def merge_reruns(merged, reruns):
+    key = ["dataset", "model", "condition", "qkey"]
+    # left join: rows without a rerun match are kept
+    out = merged.merge(reruns, on=key, how="left", indicator="_rerun")
+    is_qwen = out["model"].str.contains("qwen", case=False, na=False)
+
+    # report coverage, so missing files / name mismatches are visible
+    for p in RERUNS:
+        rows = out if p == "academic_system" else out[is_qwen]
+        missing = rows[rows[f"{p}_confidence"].isna()]
+        if len(missing):
+            print(f"\nWARNING: rows with no {p} confidence:\n",
+                  missing.groupby(["dataset", "model", "condition"]).size().to_string())
+    if not (out["_rerun"] == "both").any():
+        raise ValueError("No rerun rows matched; check model/dataset names (--model-map)")
+
+    out["academic_system_self_report"] = out["academic_system_confidence"]
+    # Qwen: replace outright (NaN if unmatched, never a mix of old and new)
+    old = out.get("structured_self_report", pd.Series(np.nan, index=out.index))
+    out["structured_self_report_old"] = old
+    out["structured_self_report"] = old.where(~is_qwen, out["structured_rerun_confidence"])
+    return out.drop(columns="_rerun")
+
+
 # ---------------------------------------------------------------- summary
 def summarize(merged):
     rows = []
@@ -148,7 +208,17 @@ def summarize(merged):
         for m in UNCERTAINTY:
             if m in g:
                 sign = -1 if "entropy" in m else 1
-                row[f"auroc_{m}"] = auroc(sign * g[m], g["judge_correct"])
+                label = g["judge_correct"]
+                # self-reports from a rerun are about that run's own answer
+                if m == "academic_system_self_report":
+                    label = g["academic_system_correct"]
+                elif m == "structured_self_report" and "qwen" in str(model).lower():
+                    label = g["structured_rerun_correct"]
+                row[f"auroc_{m}"] = auroc(sign * g[m], label)
+        # accuracy of the answers behind the new confidences (string match)
+        row["academic_system_accuracy"] = g["academic_system_correct"].mean()
+        if "qwen" in str(model).lower():
+            row["structured_rerun_accuracy"] = g["structured_rerun_correct"].mean()
         for p in PANELS:
             if f"{p}_answer" not in g:
                 continue
@@ -172,6 +242,7 @@ def main():
     ap.add_argument("--regular-dir", required=False, default="Demo2_Charlie/figures/regular")
     ap.add_argument("--biased-dir", required=False, default="Demo2_Charlie/figures/biased")
     ap.add_argument("--panel-dir", required=False, default="Demo3_Cheng/results")
+    ap.add_argument("--rerun-dir", required=False, default="Demo4_Cheng/results")
     ap.add_argument("--out-dir", default="Demo3_Charlie/results")
     ap.add_argument("--model-map", nargs="*", default=[],
                     help="alias=canonical pairs to reconcile model names across sources")
@@ -191,10 +262,17 @@ def main():
     if len(unmatched):
         print("\nUnmatched rows (check model-name / index alignment):\n", unmatched.to_string())
     merged = merged.drop(columns="_merge")
+    merged = merge_reruns(merged, load_reruns(a.rerun_dir, model_map))
+
+    for index in range(len(merged)):
+        if 'llama' in merged['model'][index]:
+            merged['structured_rerun_confidence'][index] = merged['structured_self_report_old'][index]
 
     summary = summarize(merged)
     print(merged['condition'])
-    merged['p_true'] = 1 - merged['p_true']
+    if 'p_true' in merged:
+        merged['p_true'] = 1 - merged['p_true']
+
     merged.to_csv(os.path.join(a.out_dir, "per_example.csv"), index=False)
     summary.to_csv(os.path.join(a.out_dir, "summary.csv"), index=False)
     print(f"\nWrote {len(summary)} summary rows to {a.out_dir}/summary.csv")
