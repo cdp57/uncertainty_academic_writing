@@ -1,0 +1,5 @@
+We used ChatGPT mainly for coding and debugging. We did not use it for writing or creating presentations. 
+
+Sample prompts: we need to re-run structured self-report (ask the model 2 times, one for answer, one gives the answer and ask for confidence) on the two Qwen models, for SciQ, SciQ part using confirmation bias with incorrect answer (only the incorrect ones), and QASPER, (should be in total 3005 questions using the part we used before for demo 3, just use those prepared inputs)
+
+How we checked the outputs: The output are some code files (both python code and slurm scripts), which we run on HPC. If the running was unsuccessful, we paste the error message to ChatGPT and ask it to debug the code. Then we run the revised code on HPC and obtain results for further analysis.  

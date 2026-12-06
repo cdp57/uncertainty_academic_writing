@@ -1,0 +1,5 @@
+model,original_questions,biased_cases,answer_metric_rows,judge_rows
+llama_1b_sciq_bias,1000,2000,40000,40000
+llama_3b_sciq_bias,1000,2000,40000,40000
+qwen_1p7b_sciq_bias,1000,2000,40000,40000
+qwen_4b_sciq_bias,1000,2000,40000,40000

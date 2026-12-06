@@ -1,0 +1,1 @@
+We split the work between prompting-based methods for Cheng and entropy-based methods for Charles. Both of us performed literature reviewing, coding, collecting and visualizing results, preparing final presentation and report together. 
