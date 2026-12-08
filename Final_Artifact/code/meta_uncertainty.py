@@ -98,7 +98,7 @@ def parse_args():
     p = argparse.ArgumentParser(description="Logistic-regression meta-model over uncertainty metrics (5-fold CV)")
     p.add_argument("--input", type=str, default="Demo3_Charlie/results/per_example.csv",
                    help="Per-example CSV (dataset, model, condition, correctness, metric and persona columns).")
-    p.add_argument("--output", type=str, default="Demo3_Charlie/results/meta_entropy_results.csv")
+    p.add_argument("--output", type=str, default="Demo3_Charlie/results/meta_uncertainty_results.csv")
     p.add_argument("--entropy-features", nargs="+", default=ENTROPY_FEATURES)
     p.add_argument("--confidence-features", nargs="+", default=CONFIDENCE_FEATURES,
                    help="Self-report / P(True) columns. Skipped per group if missing or poorly covered.")

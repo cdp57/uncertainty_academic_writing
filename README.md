@@ -55,6 +55,8 @@ model = AutoModelForCausalLM.from_pretrained(
 
 ## Artifact
 
+Given that our benchmark is computationally intensive to run, we give here an abbreviated version that uses our cached model outputs. We include a short demo to show our methods running on a small dataset sample, the code used to calculate meta-uncertainty for saved model outputs, and the code to reproduce our report plots from the saved model outputs.
+
 ## Artifact Setup
 
 To setup an environment, first clone the repo and enter the repo directory
@@ -62,23 +64,55 @@ To setup an environment, first clone the repo and enter the repo directory
 git clone https://github.com/cdp57/uncertainty_academic_writing
 ```
 
-Then run our setup script to create a virtual environment, set the HF cache, and install packages
+Enter the Final_Artifact demonstration directory
 ```
-chmod +x scripts/setup_env.sh
-./scripts/setup_env.sh
-```
-
-Make sure to input your HF token. Then activate the virtual environment if necessary
-```
-source /mnt/vstor/courses/csds447/$USER/venv/bin/activate
+cd final_artifact
 ```
 
-Run a sample experiment with 
+Then run our setup script to create a virtual environment and install packages
 ```
-sbatch scripts/run_experiment_sample.sh
+python3 -m venv .venv
+source .venv/bin/activate
+```
+or on Windows
+```
+python -m venv .venv
+.venv\Scripts\activate.bat
 ```
 
-Run a full demo experiment with 
 ```
-sbatch scripts/run_experiments.sh
+pip install -r requirements.txt
 ```
+
+Run a sample of our methods with
+```
+447_Quick_Reproduction.ipynb
+```
+
+Run our meta-uncertainty pipeline with 
+```
+python3 meta_uncertainty.py
+```
+
+Table 1 in our paper is manually created in Overleaf from the summary.csv output
+
+Figure 1
+```
+python3 plot_sciq_confidence_png_pdf.py
+```
+
+Figure 2
+```
+python3 paper_plots.py --plot fig2
+```
+
+Figure 3
+```
+python3 paper_plots.py --plot fig3
+```
+
+Figure 2
+```
+python3 paper_plots.py --plot fig4
+```
+
