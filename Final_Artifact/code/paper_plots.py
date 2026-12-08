@@ -103,13 +103,13 @@ def parse_args():
     p.add_argument(
         "--summary-csv",
         type=str,
-        default="Demo3_Charlie/results/meta_entropy_results.csv",
+        default="results/meta_uncertainty_results.csv",
         help="Meta-entropy summary CSV; drives all plots.",
     )
     p.add_argument(
         "--output-dir",
         type=str,
-        default="Demo3_Charlie/figures",
+        default="figures",
         help="Directory to save plots.",
     )
     return p.parse_args()

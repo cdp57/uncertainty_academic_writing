@@ -66,7 +66,7 @@ git clone https://github.com/cdp57/uncertainty_academic_writing
 
 Enter the Final_Artifact demonstration directory
 ```
-cd final_artifact
+cd Final_Artifact
 ```
 
 Then run our setup script to create a virtual environment and install packages
@@ -81,7 +81,7 @@ python -m venv .venv
 ```
 
 ```
-pip install -r requirements.txt
+pip install -r ../requirements.txt
 ```
 
 Run a sample of our methods with
@@ -91,28 +91,28 @@ Run a sample of our methods with
 
 Run our meta-uncertainty pipeline with 
 ```
-python3 meta_uncertainty.py
+python3 code/meta_uncertainty.py
 ```
 
 Table 1 in our paper is manually created in Overleaf from the summary.csv output
 
 Figure 1
 ```
-python3 plot_sciq_confidence_png_pdf.py
+python3 code/plot_sciq_confidence_png_pdf.py
 ```
 
 Figure 2
 ```
-python3 paper_plots.py --plot fig2
+python3 code/paper_plots.py --plot fig2
 ```
 
 Figure 3
 ```
-python3 paper_plots.py --plot fig3
+python3 code/paper_plots.py --plot fig3
 ```
 
-Figure 2
+Figure 4
 ```
-python3 paper_plots.py --plot fig4
+python3 code/paper_plots.py --plot fig4
 ```
 

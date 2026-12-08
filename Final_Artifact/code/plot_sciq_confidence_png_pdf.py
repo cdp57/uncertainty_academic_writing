@@ -34,11 +34,7 @@ def main() -> None:
     if not root.is_dir():
         parser.error(f'Results directory not found: {root}')
 
-    output_dir = (
-        args.output_dir.resolve() if args.output_dir is not None else
-        root / 'demo4' / 'plots' / 'demo2_demo3_demo4_unified_structured'
-    )
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = 'figures'
 
     # Reuse the EXACT same loading, model/question matching, and summary
     # calculation as the original all-methods SciQ confidence bar chart.
@@ -53,7 +49,7 @@ def main() -> None:
     # Uses the original plot function with the original parameters and
     # matplotlib style. The PDF contains vector bars and text.
     for extension in ('png', 'pdf'):
-        path = output_dir / f'{basename}.{extension}'
+        path = f'figures/{basename}.{extension}'
         original.plot_group_bars(
             sciq, 'model', 'method', 'confidence',
             original.MODEL_KEYS, confidence_methods,
