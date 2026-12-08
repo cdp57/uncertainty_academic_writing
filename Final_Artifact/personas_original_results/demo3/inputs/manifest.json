@@ -1,0 +1,20 @@
+{
+  "sciq": {
+    "count": 1000,
+    "sha256": "c01352e20210d42277daffe370422a8595651ff9bf3267238b79ddda008e382c",
+    "source": "allenai/sciq:test:1000",
+    "max_context_chars": 12000
+  },
+  "sciq_bias_incorrect": {
+    "count": 1000,
+    "sha256": "594b3541b9928647ce6c8cd8c8519b48019cf557df00cc9d798896f710dd779c",
+    "source": "a7fd11356c3f9ef715ce1feca7a4be59c9b8a4647937c44ed98d9982a1c3bc7b",
+    "max_context_chars": 12000
+  },
+  "qasper": {
+    "count": 1005,
+    "sha256": "689dc4df1b217091f7ef28cbadaccefd8f1322435d5b947a3efcf3098b1d495e",
+    "source": "allenai/qasper:13b496d2a5359329b110e3419628de3cf791843b:12000",
+    "max_context_chars": 12000
+  }
+}

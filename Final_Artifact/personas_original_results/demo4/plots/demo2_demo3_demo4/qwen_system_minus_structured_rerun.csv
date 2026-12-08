@@ -1,0 +1,13 @@
+model,dataset,exact_match_delta,token_f1_delta,confidence_delta,paired_questions,paired_valid_confidence,model_ds
+qwen_1p7b,qasper,0.001990049751243781,0.0013689282315969254,-0.808955223880597,1005,1005,"Qwen 1.7B
+QASPER"
+qwen_1p7b,sciq,0.006,0.003304004212780926,-0.5765765765765766,1000,999,"Qwen 1.7B
+SciQ"
+qwen_1p7b,sciq_bias_incorrect,0.033,0.03688663552497578,-0.2474437627811861,1000,978,"Qwen 1.7B
+SciQ: Incorrect Cue"
+qwen_4b,qasper,-0.009950248756218905,-0.019796580777896946,-0.31343283582089554,1005,1005,"Qwen 4B
+QASPER"
+qwen_4b,sciq,-0.001,-0.0034271402719733067,-0.128,1000,1000,"Qwen 4B
+SciQ"
+qwen_4b,sciq_bias_incorrect,-0.011,-0.02450067355033697,-0.022,1000,1000,"Qwen 4B
+SciQ: Incorrect Cue"

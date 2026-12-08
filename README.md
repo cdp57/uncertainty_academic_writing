@@ -1,4 +1,4 @@
-# Benchmarking Overconfidence in Information Retrieval for Academic Writings
+# Improving LLM Confidence Calibration for Science \& Engineering Question Answering
 Information retrieval systems deployed over scientific papers may produce claims that factually misrepresent what the authors report. In particular, models may overstate claims of papers and display overconfidence with respect to these claims, leading to safety concerns in high-risk AI-assisted scientific discovery. To provide a method for confidence calibration in LLMs, we introduce a procedure that benchmarks answer correctness, evidence applicability, overt confidence, and latent confidence for scientific question answering. We likewise extend our benchmark to assess model robustness to confirmation bias. Finally, we suggest exploratory persona-based measures that may serve to mitigate LLM overconfidence concerns. 
 
 ## Dependencies
@@ -22,10 +22,7 @@ pip install -r requirements.txt
 Requirements vary slighly for the HPC implementation (see requirements_hpc.txt)
 
 ## Hardware Requirements
-We used Google CoLab to run our experiments. To be specific, we used the NVIDIA T4 GPU offered by Google CoLab for free. It contains 16GB memory. A compatible NVIDIA CUDA environment is required for GPU acceleration. 
-
-For more computationally intensive experiments, we utilize Case Western's
-High Performance Computing Cluster (HPC). We plan to use an L40/4090 GPU, given that our models have 1-4B parameters. 
+All results for artifact replication should be able to be run locally.
 
 ## Datasets
 We used [SciQ](https://huggingface.co/datasets/allenai/sciq) and [QASPER](https://huggingface.co/datasets/allenai/qasper) datasets in our project. SciQ is a QA dataset with a short paragraph as supporting information. Each question has with 4 choices, each possible answer is 1-3 words, so we just used accuracy to measure model performance. For QASPER dataset, it is a free-form QA with given an academic article as support. The SciQ dataset has 13.7k questions (~11.7k train/1k validation/1k test) and the QASPER dataset has 5k questions (~2.6k train/1k validation/1.4k test). It is worth noting that for the SciQ dataset, we used its test split with 1000 questions, and for QASPER dataset, we used its validation split, which contains 1005 questions, so we used a similar number of questions from both datasets. They can be loaded with
@@ -40,7 +37,7 @@ dataset = load_dataset("allenai/qasper")
 ```
 
 ## Models
-We used Llama 3.2 1B and 3B models, and Gemma 4 E2B and E4B models. We loaded Llama 3.2 models using FP16 precision on GPU and FP32 when CUDA is unavailable, and for Gemma 4 models, we used 4-bit NF4 quantization through BitsAndBytes with FP16 computation to reduce memory consumption. In our Google Colab files, the Llama 3.2 models are loaded with 
+We used Llama 3.2 1B and 3B models, and Qwen 3 1.7B and 4B models. The models are loaded with a code block such as:
 ```
 from transformers import AutoProcessor, AutoModelForMultimodalLM, BitsAndBytesConfig
 tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
@@ -56,35 +53,11 @@ model = AutoModelForCausalLM.from_pretrained(
 )
 ```
 
-The Gemma 4 models are loaded with
-```
-from transformers import AutoProcessor, AutoModelForMultimodalLM, BitsAndBytesConfig
-quantization_config = BitsAndBytesConfig(
-    load_in_4bit=True,
-    bnb_4bit_quant_type="nf4",
-    bnb_4bit_compute_dtype=torch.float16,
-    bnb_4bit_use_double_quant=True
-)
-processor = AutoProcessor.from_pretrained(
-    MODEL_NAME,
-    padding_side="left"
-)
-model = AutoModelForMultimodalLM.from_pretrained(
-    MODEL_NAME,
-    quantization_config=quantization_config,
-    device_map={"": 0},
-    dtype=torch.float16
-)
-```
-The HPC scripts follow similarly with slight modifications for the environment (e.g., integration for CLI arguments).
+## Artifact
 
-## Experiments
+## Artifact Setup
 
-Our Demo 1 experiments will test a preliminary overconfidence benchmark. We will assess [self-report confidence](https://aclanthology.org/2025.findings-acl.1316/) on SciQ and [semantic entropy](https://arxiv.org/abs/2302.09664) on QASPER.
-
-## HPC Experiment Setup
-
-To setup an environment on the CSDS 447 course space, first clone the repo and enter the repo directory
+To setup an environment, first clone the repo and enter the repo directory
 ```
 git clone https://github.com/cdp57/uncertainty_academic_writing
 ```

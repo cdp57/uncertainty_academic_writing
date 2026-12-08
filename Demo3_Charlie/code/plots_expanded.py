@@ -73,7 +73,7 @@ def _save(output_file):
     out_dir = os.path.dirname(output_file)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-    plt.savefig(output_file, bbox_inches="tight")
+    plt.savefig(output_file, bbox_inches="tight", dpi=300)
     plt.close()
 
 
@@ -159,10 +159,6 @@ def plot_scaling_figure(summary, family, metric, target, output_file):
         fig.suptitle(f"{fam_label}: {metric.upper()} vs. model size ({target.upper()} target)",
                      y=1.02, fontsize=FS_TITLE, fontweight="bold")
         fig.tight_layout(rect=(0, 0.2, 1, 1))
-        note = ("Cross-validated mean. Dotted line = chance (AUROC 0.5)." if metric == "auroc"
-                else "Cross-validated mean. AURC is accuracy-based: higher is better.")
-        fig.text(0.5, 0.0, note + " Best Persona = highest-scoring single persona per model.",
-                 ha="center", va="bottom", fontsize=FS_NOTE, color="dimgray")
         _save(output_file)
     print(f"Saved {fam_label} {metric.upper()} scaling plot ({target} target) to: {output_file}")
     if structured_feat:
@@ -266,13 +262,6 @@ def plot_meta_boxplot(summary, metric, target, output_file):
                              label="Transfer (all measures)"))
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.09), ncol=4, frameon=False, fontsize=10.5)
     fig.suptitle(f"Meta-uncertainty variations: {metric.upper()} ({target.upper()} target)", y=1.17, fontsize=20)
-    note = ("Each box = 12 observations (3 dataset/condition settings x 4 models), each the CV mean over folds. "
-            + ("Dotted line = chance (AUROC 0.5)." if metric == "auroc"
-               else "AURC here is accuracy-based: higher is better."))
-    if any(f in META_TRANSFER_SETS for f, _ in variations):
-        note += ("\nTransfer boxes: the model is trained on a source dataset and/or model and scored on the target; "
-                 "dot color and shape give the target setting and model.")
-    fig.text(0.5, -0.01, note, ha="center", va="top", fontsize=8.5, color="dimgray")
     plt.tight_layout()
     _save(output_file)
     print(f"Saved meta-uncertainty box plot {metric.upper()} ({target} target) to: {output_file}")
@@ -285,12 +274,12 @@ def make_summary_plots(summary_csv, output_dir):
         for target in ["judge", "rouge"]:
             for metric in ["auroc", "aurc"]:
                 plot_scaling_figure(summary, family, metric, target,
-                                    os.path.join(output_dir, f"scaling_{family}_{metric}_{target}.png"))
+                                    os.path.join(output_dir, f"scaling_{family}_{metric}_{target}.pdf"))
 
     for target in ["judge", "rouge"]:
         for metric in ["auroc", "aurc"]:
             plot_meta_boxplot(summary, metric, target,
-                              os.path.join(output_dir, f"meta_box_{metric}_{target}.png"))
+                              os.path.join(output_dir, f"meta_box_{metric}_{target}.pdf"))
 
 
 def main():
