@@ -1,11 +1,11 @@
 # Improving LLM Confidence Calibration for Science \& Engineering Question Answering
-Information retrieval systems deployed over scientific papers may produce claims that factually misrepresent what the authors report. In particular, models may overstate claims of papers and display overconfidence with respect to these claims, leading to safety concerns in high-risk AI-assisted scientific discovery. To provide a method for confidence calibration in LLMs, we introduce a procedure that benchmarks answer correctness, evidence applicability, overt confidence, and latent confidence for scientific question answering. We likewise extend our benchmark to assess model robustness to confirmation bias. Finally, we suggest exploratory persona-based measures that may serve to mitigate LLM overconfidence concerns. 
+Large Language Models (LLMs) may produce claims that factually misrepresent what the authors report. In particular, models may overstate claims of papers and display overconfidence with respect to these claims, leading to safety concerns in high-risk AI-assisted scientific discovery. To improve confidence calibration in LLMs, we introduced two paradigms of approaches, prompting-based methods and meta-uncertainty, built upon previous confidence measures for science \& engineering question \& answering. We likewise extend our evaluation framework to assess model robustness to confirmation bias.
 
 ## Dependencies
 In our project, we are coding with Python 3.10 with PyTorch 2.5 to evaluate model performance and confidence on QA datasets with supporting information provided. Other Python packages include 
 - Transformers 5.10 for loading the models
-- BitsAndBytes 0.46 for converting Gemma 4 models into 4-bit NF4 quantization
-- Huggingface_hub 1.0 for accessing Llama 3.2 and Gemma 4 models
+- BitsAndBytes 0.46 for converting models into 4-bit NF4 quantization
+- Huggingface_hub 1.0 for accessing Llama 3.2 and Qwen 3 models
 - accerlate 1.0 and safetensors 0.5 supporting model loading in GPU environment
 - datasets 3.0 to load the datasets on Hugging Face
 - random package for shuffling the choices in SciQ dataset
@@ -14,18 +14,14 @@ In our project, we are coding with Python 3.10 with PyTorch 2.5 to evaluate mode
 - Matplotlib 3.8 for data visualization
 - tqdm 4.66 for progress display
 - sentencepiece 0.1.99 for tokenization
-
-The dependencies of our project can be installed with
-```
-pip install -r requirements.txt
-```
-Requirements vary slighly for the HPC implementation (see requirements_hpc.txt)
+- scikit-learn for logistic regression model
 
 ## Hardware Requirements
 All results for artifact replication should be able to be run locally.
+Depending on user hardware, it may be easier to run our quick reproduction script (see below) as a Google Colab file, potentially with access to a GPU. Each of our Python scripts should take less than a minute on a CPU. We estimate our quick reproduction script would take 3-5 minutes on a T4 GPU.
 
 ## Datasets
-We used [SciQ](https://huggingface.co/datasets/allenai/sciq) and [QASPER](https://huggingface.co/datasets/allenai/qasper) datasets in our project. SciQ is a QA dataset with a short paragraph as supporting information. Each question has with 4 choices, each possible answer is 1-3 words, so we just used accuracy to measure model performance. For QASPER dataset, it is a free-form QA with given an academic article as support. The SciQ dataset has 13.7k questions (~11.7k train/1k validation/1k test) and the QASPER dataset has 5k questions (~2.6k train/1k validation/1.4k test). It is worth noting that for the SciQ dataset, we used its test split with 1000 questions, and for QASPER dataset, we used its validation split, which contains 1005 questions, so we used a similar number of questions from both datasets. They can be loaded with
+We used the [SciQ](https://huggingface.co/datasets/allenai/sciq) and [QASPER](https://huggingface.co/datasets/allenai/qasper) datasets in our project. SciQ is a QA dataset with a short paragraph as supporting information. Each question has 4 choices, and each possible answer is 1-3 words. For the QASPER dataset, it is a free-form QA with an academic article given as support. The SciQ dataset has 13.7k questions (~11.7k train/1k validation/1k test) and the QASPER dataset has 5k questions (~2.6k train/1k validation/1.4k test). It is worth noting that for the SciQ dataset, we used its test split with about 1000 questions, and for the QASPER dataset, we used its validation split, which contains about 1000 questions, so we used a similar number of questions from both datasets. They can be loaded with
 ```
 from datasets import load_dataset
 dataset = load_dataset("allenai/sciq")
@@ -37,76 +33,86 @@ dataset = load_dataset("allenai/qasper")
 ```
 
 ## Models
-We used Llama 3.2 1B and 3B models, and Qwen 3 1.7B and 4B models. The models are loaded with a code block such as:
-```
-from transformers import AutoProcessor, AutoModelForMultimodalLM, BitsAndBytesConfig
-tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-if tokenizer.pad_token is None:
-    tokenizer.pad_token = tokenizer.eos_token
-
-tokenizer.padding_side = "left"
-dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-model = AutoModelForCausalLM.from_pretrained(
-    MODEL_NAME,
-    torch_dtype=dtype,
-    device_map="auto"
-)
-```
+We used Llama 3.2 1B and 3B models, and Qwen 3 1.7B and 4B models. These models can be loaded from HuggingFace at the following locations.
+- Qwen/Qwen3-1.7B
+- Qwen/Qwen3-4B
+- meta-llama/Llama-3.2-1B-Instruct
+- meta-llama/Llama-3.2-3B-Instruct
 
 ## Artifact
 
-Given that our benchmark is computationally intensive to run, we give here an abbreviated version that uses our cached model outputs. We include a short demo to show our methods running on a small dataset sample, the code used to calculate meta-uncertainty for saved model outputs, and the code to reproduce our report plots from the saved model outputs.
+Given that our benchmark is computationally intensive to run, we give here an abbreviated version that uses our cached model outputs. We include a short demo to show our methods running on a small dataset sample of 10 questions, the code used to calculate meta-uncertainty from our saved model outputs, and the code to reproduce our report plots from the saved model outputs.
+
+Our data artifacts are as follows
+- summary.csv contains summary-level accuracy and confidence metrics
+- meta_uncertainty_results.csv contains summary confidence calibration metrics
+- per_example.csv contains comprehensive outputs for every question and every model
+
+For pre-existing baselines, we reimplemented baselines, deriving prompts and methods from prior work. We do not use others' code directly, as our problem settings required some methodological changes (e.g., prompting guardrails for small LMs).
 
 ## Artifact Setup
 
-To setup an environment, first clone the repo and enter the repo directory
+To setup an environment, first clone the repo and enter the repo directory.
+
 ```
 git clone https://github.com/cdp57/uncertainty_academic_writing
 ```
 
-Enter the Final_Artifact demonstration directory
+Enter the Final_Artifact demonstration directory.
+
 ```
 cd Final_Artifact
 ```
 
-Then run our setup script to create a virtual environment and install packages
+Then run our setup script to create a virtual environment.
+
 ```
 python3 -m venv .venv
 source .venv/bin/activate
 ```
+
 or on Windows
+
 ```
 python -m venv .venv
 .venv\Scripts\activate.bat
 ```
+
+Install the necessary packages
 
 ```
 pip install -r ../requirements.txt
 ```
 
 Run a sample of our methods with
+
 ```
 447_Quick_Reproduction.ipynb
 ```
 
-Run our meta-uncertainty pipeline with 
+Run our meta-uncertainty pipeline with
+
 ```
 python3 code/meta_uncertainty.py
 ```
 
 Table 1 in our paper is manually created in Overleaf from the summary.csv output
+Table 2 in our appendix is manually created from the meta_uncertainty_results.csv output.
 
 Figure 1
+
 ```
 python3 code/plot_sciq_confidence_png_pdf.py
 ```
 
 Figure 2
+
 ```
 python3 code/paper_plots.py --plot fig2
 ```
 
 Figure 3
+
 ```
 python3 code/paper_plots.py --plot fig3
 ```

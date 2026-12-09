@@ -1,1 +1,3 @@
 We split the work between prompting-based methods for Cheng and entropy-based methods for Charles. Both of us performed literature reviewing, coding, collecting and visualizing results, preparing final presentation and report together. 
+For our new methods, Cheng focused on persona-based methods, while Charles developed the meta-entropy methods. For the final report, Cheng focused on the introduction, related works, methods, and discussion. Charles worked on the methods, 
+experimental setup, results, and discussion.
