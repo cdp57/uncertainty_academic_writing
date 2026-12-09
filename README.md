@@ -50,6 +50,19 @@ Our data artifacts are as follows
 
 For pre-existing baselines, we reimplemented baselines, deriving prompts and methods from prior work. We do not use others' code directly, as our problem settings required some methodological changes (e.g., prompting guardrails for small LMs).
 
+We use semantic entropy as defined here.
+
+Sebastian Farquhar, Jannik Kossen, Lorenz Kuhn, and Yarin Gal. 2024. Detecting hallucinations in large language
+models using semantic entropy. Nature 630, 8017 (jun 2024), 625–630. https://doi.org/10.1038/s41586-024-07421-0
+
+We use structured self-report as defined here.
+
+Chenjun Xu, Bingbing Wen, Bin Han, Robert Wolfe, Lucy Lu Wang, and Bill Howe. 2025. Do Language Models
+Mirror Human Confidence? Exploring Psychological Insights to Address Overconfidence in LLMs. In Findings of
+the Association for Computational Linguistics: ACL 2025, Wanxiang Che, Joyce Nabende, Ekaterina Shutova, and
+Mohammad Taher Pilehvar (Eds.). Association for Computational Linguistics, Vienna, Austria, 25655–25672. https://doi.org/10.18653/v1/2025.findings-acl.1316
+
+
 ## Artifact Setup
 
 To setup an environment, first clone the repo and enter the repo directory.
