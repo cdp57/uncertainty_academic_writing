@@ -41,7 +41,7 @@ We used Llama 3.2 1B and 3B models, and Qwen 3 1.7B and 4B models. These models 
 
 ## Artifact
 
-Given that our benchmark is computationally intensive to run, we give here an abbreviated version that uses our cached model outputs. We include a short demo to show our methods running on a small dataset sample of 10 questions, the code used to calculate meta-uncertainty from our saved model outputs, and the code to reproduce our report plots from the saved model outputs.
+Given that our benchmark is computationally intensive to run, we give here an abbreviated version that uses our cached model outputs. We include a short demo to show our methods running on a small dataset sample of 10 questions, the code used to calculate meta-uncertainty from our saved model outputs (including the CSDS 447 stress tests in section 5.4 of our report), and the code to reproduce our report plots from the saved model outputs.
 
 Our data artifacts are as follows
 - summary.csv contains summary-level accuracy and confidence metrics
@@ -84,7 +84,7 @@ Install the necessary packages
 pip install -r ../requirements.txt
 ```
 
-Run a sample of our methods with
+Run a sample of our methods with the Jupyter notebook below. Given that different machines may have different LLM hosting capabilities, we strong recommend running this file in Google Colab.
 
 ```
 447_Quick_Reproduction.ipynb
